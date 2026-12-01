@@ -7,7 +7,7 @@ __all__ = ["dot", "dot_from_args"]
 
 import os
 import sys
-from argparse import ArgumentParser, BooleanOptionalAction
+from argparse import ArgumentParser
 from collections import Counter
 from pathlib import Path
 from shutil import copymode
@@ -59,6 +59,16 @@ class Printer:
 # --- operations -------------------------------------------------------------
 
 
+def unset_variables(text):
+    """Return the names of variables a template uses that are not set in the environment."""
+    names = []
+    for match in Template.pattern.finditer(text):
+        name = match.group("named") or match.group("braced")
+        if name and name not in os.environ and name not in names:
+            names.append(name)
+    return names
+
+
 def render(template, rendered, printer, apply):
     """Render a template."""
     if rendered.is_symlink():
@@ -67,7 +77,11 @@ def render(template, rendered, printer, apply):
     if rendered.is_dir():
         printer.warning(f"File {rendered} exists but is a directory.")
         return
-    content = Template(template.read_text(encoding="utf-8")).safe_substitute(os.environ)
+    text = template.read_text(encoding="utf-8")
+    if missing := unset_variables(text):
+        printer.warning(f"Template {template} uses unset variables {', '.join(missing)}.")
+        return
+    content = Template(text).safe_substitute(os.environ)
     if not rendered.exists():
         printer.info(f"File {rendered} will be created.")
     elif rendered.read_text(encoding="utf-8") != content or rendered.stat().st_mode != template.stat().st_mode:
@@ -81,106 +95,129 @@ def render(template, rendered, printer, apply):
         rendered.write_text(content, encoding="utf-8")
 
 
-def owned(rendered, dotfile, printer):
-    if not dotfile.is_symlink():
-        printer.warning(f"File {dotfile} exists but is not a link.")
-    elif dotfile.resolve() != rendered.resolve():
-        printer.warning(f"File {dotfile} exists and points to {dotfile.readlink()} instead of {rendered}.")
+def owned(source, target, printer):
+    if not target.is_symlink():
+        printer.warning(f"File {target} exists but is not a link.")
+    elif target.resolve() != source.resolve():
+        printer.warning(f"File {target} exists and points to {target.readlink()} instead of {source}.")
     else:
         return True
     return False
 
 
-def link(rendered, dotfile, printer, apply):
-    if not dotfile.exists() and not dotfile.is_symlink():
-        printer.info(f"File {dotfile} will be created and linked to {rendered}.")
-        if apply:
-            dotfile.symlink_to(rendered)
-    elif owned(rendered, dotfile, printer):
-        printer.info(f"File {dotfile} links to {rendered} as expected.")
+def descends(source, target):
+    """Whether 'target' is a real directory to enter rather than a path to link."""
+    return source.is_dir() and target.is_dir() and not target.is_symlink()
 
 
-def unlink(rendered, dotfile, printer, apply):
-    if not dotfile.exists() and not dotfile.is_symlink():
-        printer.info(f"File {dotfile} does not exist.")
-    elif owned(rendered, dotfile, printer):
-        printer.info(f"File {dotfile} will be unlinked from {rendered}.")
+def link(source, target, printer, apply, claims):
+    if descends(source, target):
+        for name, nested in entries(source, printer):
+            link(nested, target / name, printer, apply, claims)
+        return
+    claims.append(target)
+    if not target.exists() and not target.is_symlink():
+        printer.info(f"File {target} will be created and linked to {source}.")
         if apply:
-            dotfile.unlink()
+            target.symlink_to(source)
+    elif owned(source, target, printer):
+        printer.info(f"File {target} links to {source} as expected.")
+
+
+def unlink(source, target, printer, apply):
+    if descends(source, target):
+        for name, nested in entries(source, printer):
+            unlink(nested, target / name, printer, apply)
+    elif not target.is_symlink():
+        printer.info(f"File {target} is not a link to {source}, left in place.")
+    elif target.resolve() != source.resolve():
+        printer.info(f"File {target} points to {target.readlink()} instead of {source}, left in place.")
+    else:
+        printer.info(f"File {target} will be unlinked from {source}.")
+        if apply:
+            target.unlink()
 
 
 # --- walk + core ------------------------------------------------------------
 
 
-def walk(profile, home, prefix, printer):
-    """Yield (candidate, rendered, dotfile) for each top-level entry in the profile."""
-    for candidate in sorted(profile.glob("*")):
-        name = candidate.name
+def entries(folder, printer, top=False):
+    """Yield (name, source) for each entry of a profile folder; a template yields its rendered file."""
+    for path in sorted(folder.iterdir()):
+        name = path.name
+        if top and name.startswith("."):
+            printer.info(f"File {path} ignored.")
+            continue
+        if name.endswith(".rendered") and path.is_file():
+            continue
+        if path.is_symlink() and path.with_name(f"{name}.template").is_file():
+            continue  # link from a nested template's name to its rendered file
+        if name.endswith(".template") and path.is_file():
+            if base := name.removesuffix(".template"):
+                yield base, path.with_name(f"{base}.rendered")
+            continue
+        yield name, path
+
+
+def templates(profile, printer):
+    """Yield (template, rendered, link) for each template in a profile; nested templates also get a link."""
+    for path in sorted(profile.iterdir()):
+        name = path.name
         if name.startswith("."):
-            printer.info(f"File {candidate} ignored.")
             continue
-        if name.endswith(".rendered") and candidate.is_file():
-            continue
-        if candidate.is_dir():
-            yield candidate, candidate, home / f"{prefix}{name}"
-        else:
-            base = name.removesuffix(".template")
-            rendered = candidate.parent / (base + ".rendered") if name.endswith(".template") else candidate
-            dotfile = home / f"{prefix}{base}"
-            yield candidate, rendered, dotfile
+        if name.endswith(".template") and path.is_file():
+            yield path, path.with_name(name.removesuffix(".template") + ".rendered"), None
+        elif path.is_dir():
+            for parent, folders, files in os.walk(path):
+                folders.sort()
+                for file in sorted(files):
+                    template = Path(parent) / file
+                    if not file.endswith(".template") or not template.is_file():
+                        continue
+                    if not (base := file.removesuffix(".template")):
+                        printer.warning(f"Template file {template} yields an empty link name.")
+                        continue
+                    yield template, template.with_name(f"{base}.rendered"), template.with_name(base)
 
 
-def nested_templates(folder, recursive, printer):
-    """Yield (template, rendered, link) for each template nested inside a directory."""
-    for depth in range(1, recursive):
-        pattern = "/".join(["*"] * depth) + ".template"
-        for tmpl in sorted(folder.glob(pattern)):
-            if tmpl.is_file():
-                base = tmpl.name.removesuffix(".template")
-                if not base:
-                    printer.warning(f"Template file {tmpl} yields an empty link name.")
-                    continue
-                yield tmpl, tmpl.with_name(base + ".rendered"), tmpl.with_name(base)
-
-
-def link_all(candidate, rendered, dotfile, recursive, printer, apply):
+def link_all(profile, home, printer, apply, claims):
     """Link dotfiles to files in given profile directories."""
-    if candidate != rendered:
-        render(candidate, rendered, printer, apply)
-    link(rendered, dotfile, printer, apply)
-    if candidate.is_dir():
-        for template, nested, nested_link in nested_templates(candidate, recursive, printer):
-            render(template, nested, printer, apply)
-            link(nested, nested_link, printer, apply)
+    for template, rendered, nested in templates(profile, printer):
+        render(template, rendered, printer, apply)
+        if nested:
+            link(rendered, nested, printer, apply, [])
+    for name, source in entries(profile, printer, top=True):
+        link(source, home / f".{name}", printer, apply, claims)
 
 
-def unlink_all(candidate, rendered, dotfile, recursive, printer, apply):
+def unlink_all(profile, home, printer, apply, claims):
     """Unlink dotfiles linked to files in given profile directories."""
-    unlink(rendered, dotfile, printer, apply)
+    for name, source in entries(profile, printer, top=True):
+        unlink(source, home / f".{name}", printer, apply)
 
 
-def dot(command, home, profiles, prefix, recursive, dry_run):
+def dot(command, profiles, dry_run=False, home="~"):
     printer = Printer(dry_run=dry_run)
-    entries = []
 
     home = Path(home).expanduser().resolve()
     if not home.is_dir():
         printer.warning(f"Folder {home} does not exist.")
-    else:
-        for p in profiles:
-            profile = Path(p).expanduser().resolve()
-            if not profile.is_dir():
-                printer.warning(f"Profile {profile} does not exist.")
-                continue
-            entries.extend(walk(profile, home, prefix, printer))
-
-    for dotfile, count in Counter(dotfile for *_, dotfile in entries).items():
-        if count > 1:
-            printer.warning(f"More than one profile modifies file {dotfile}.")
+        profiles = []
+    resolved = []
+    for p in profiles:
+        profile = Path(p).expanduser().resolve()
+        if not profile.is_dir():
+            printer.warning(f"Profile {profile} does not exist.")
+        resolved.append(profile)
 
     for apply in [False] if dry_run else [False, True]:
-        for entry in entries:
-            COMMANDS[command](*entry, recursive, printer, apply)
+        claims = []
+        if not printer.warnings:
+            for profile in resolved:
+                COMMANDS[command](profile, home, printer, apply, claims)
+        for target, count in Counter(claims).items():
+            if count > 1:
+                printer.warning(f"More than one profile modifies file {target}.")
         if printer.warnings:
             printer.error("Error: There were conflicts. Exiting without changing dotfiles.")
             raise SystemExit(1)
@@ -200,18 +237,7 @@ def dot_from_args(*, prog="dot.py"):
     for cmd, fn in COMMANDS.items():
         sp = subparsers.add_parser(cmd, description=fn.__doc__)
         sp.add_argument("profiles", nargs="+", help="profile directories to process")
-        sp.add_argument("--home", default="~", help="directory receiving the dotfiles (default: ~)")
-        sp.add_argument("--prefix", "-p", default=".", help="string prepended to each linked file name (default: .)")
-        sp.add_argument(
-            "-r",
-            "--recursive",
-            action="count",
-            default=1,
-            help="increase depth of recursion when rendering templates",
-        )
-        sp.add_argument(
-            "-d", "--dry-run", default=False, action=BooleanOptionalAction, help="show the plan without applying it"
-        )
+        sp.add_argument("-d", "--dry-run", action="store_true", help="show the plan without applying it")
     dot(**vars(parser.parse_args()))
 
 
