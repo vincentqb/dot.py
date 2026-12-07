@@ -1,12 +1,7 @@
-import sys
-
 import pytest
 from conftest import set_env
 
-# Workaround in WSL to drop paths with bin causing circular dependency
-sys.path = [p for p in sys.path if not p.endswith("bin")]
-
-from dot import dot  # noqa
+from dot import dot
 
 
 @pytest.mark.parametrize("command", ["link", "unlink"])
@@ -25,10 +20,10 @@ def test_system_exit(root, command, home_folder, dry_run, capsys):
         )
 
     err = capsys.readouterr().err.splitlines()
-    assert len(err) == 2  # TODO may wish to also show profile warnings
-    assert err[0].startswith("\x1b[33m") and err[0].endswith("\x1b[0m")  # warning (yellow)
+    assert len(err) == 2
+    assert err[0].startswith("\x1b[33m") and err[0].endswith("\x1b[0m")
     assert "does not exist" in err[0]
-    assert err[1].startswith("\x1b[31mError:") and err[1].endswith("\x1b[0m")  # error (red)
+    assert err[1].startswith("\x1b[31mError:") and err[1].endswith("\x1b[0m")
     assert home.is_dir() != (home_folder != "home")
     assert not profile.is_dir()
 
@@ -47,13 +42,11 @@ def test_link_unlink_profile(root, capsys):
 
     dot(command="link", home=str(home), profiles=[str(profile)], dry_run=False)
     assert (home / ".bashrc").is_symlink()
-    capsys.readouterr()  # drain
+    capsys.readouterr()
 
-    # Re-linking an already-correct link with neither flag set: no output
     dot(command="link", home=str(home), profiles=[str(profile)], dry_run=False)
     assert capsys.readouterr().err == ""
 
-    # dry_run=True surfaces info (the plan)
     dot(command="link", home=str(home), profiles=[str(profile)], dry_run=True)
     assert "links to" in capsys.readouterr().err
 
@@ -255,7 +248,6 @@ def make_profile(root, name, files):
 
 
 def snapshot(folder):
-    """Map each path below 'folder' to its link target or file content."""
     out = {}
     for path in sorted(folder.rglob("*")):
         rel = path.relative_to(folder)

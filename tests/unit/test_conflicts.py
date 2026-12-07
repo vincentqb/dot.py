@@ -1,15 +1,10 @@
-"""Conflict detection: dot must warn at plan time and exit without mutating."""
-
 import os
-import sys
 from pathlib import Path
 
 import pytest
 from conftest import set_env
 
-sys.path = [p for p in sys.path if not p.endswith("bin")]
-
-from dot import dot  # noqa
+from dot import dot
 
 
 def make_profile(root, name, files):
@@ -137,14 +132,11 @@ def test_dangling_symlink_conflict_then_unlink(root, capsys):
     (home / ".bashrc").symlink_to(gone)
     gone.unlink()
 
-    # Dangling link pointing elsewhere: link must conflict, not crash on apply.
     with pytest.raises(SystemExit):
         dot(command="link", home=str(home), profiles=[str(profile)], dry_run=False)
     assert "instead of" in capsys.readouterr().err
     assert (home / ".bashrc").is_symlink()
 
-    # Dangling link owned by the profile (e.g. .rendered deleted after a
-    # fresh clone): unlink must still remove it.
     (home / ".bashrc").unlink()
     (home / ".bashrc").symlink_to(profile / "bashrc")
     (profile / "env.template").write_text("export A=$A")

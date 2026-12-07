@@ -18,13 +18,11 @@ def __dir__():
     return __all__
 
 
-# --- output -----------------------------------------------------------------
-
 RESET = "\x1b[0m"
 STYLES = {
-    "info": "\x1b[90m",  # dark gray
-    "warning": "\x1b[33m",  # yellow
-    "error": "\x1b[31m",  # red
+    "info": "\x1b[90m",
+    "warning": "\x1b[33m",
+    "error": "\x1b[31m",
 }
 
 
@@ -33,13 +31,6 @@ def style(msg, level):
 
 
 class Printer:
-    """
-    Emit styled messages to stderr and count warnings.
-
-    Info messages show the plan and are only emitted during a dry run;
-    warnings and errors are always emitted.
-    """
-
     def __init__(self, dry_run=False):
         self.dry_run = dry_run
         self.warnings = 0
@@ -56,11 +47,7 @@ class Printer:
         print(style(msg, "error"), file=sys.stderr)
 
 
-# --- operations -------------------------------------------------------------
-
-
 def unset_variables(text):
-    """Return the names of variables a template uses that are not set in the environment."""
     names = []
     for match in Template.pattern.finditer(text):
         name = match.group("named") or match.group("braced")
@@ -70,7 +57,6 @@ def unset_variables(text):
 
 
 def render(template, rendered, printer, apply):
-    """Render a template."""
     if rendered.is_symlink():
         printer.warning(f"File {rendered} exists but is a link.")
         return
@@ -106,7 +92,6 @@ def owned(source, target, printer):
 
 
 def descends(source, target):
-    """Whether 'target' is a real directory to enter rather than a path to link."""
     return source.is_dir() and target.is_dir() and not target.is_symlink()
 
 
@@ -138,11 +123,7 @@ def unlink(source, target, printer, apply):
             target.unlink()
 
 
-# --- walk + core ------------------------------------------------------------
-
-
 def entries(folder, printer, top=False):
-    """Yield (name, source) for each entry of a profile folder; a template yields its rendered file."""
     for path in sorted(folder.iterdir()):
         name = path.name
         if top and name.startswith("."):
@@ -151,7 +132,7 @@ def entries(folder, printer, top=False):
         if name.endswith(".rendered") and path.is_file():
             continue
         if path.is_symlink() and path.with_name(f"{name}.template").is_file():
-            continue  # link from a nested template's name to its rendered file
+            continue
         if name.endswith(".template") and path.is_file():
             if base := name.removesuffix(".template"):
                 yield base, path.with_name(f"{base}.rendered")
@@ -160,7 +141,6 @@ def entries(folder, printer, top=False):
 
 
 def templates(profile, printer):
-    """Yield (template, rendered, link) for each template in a profile; nested templates also get a link."""
     for path in sorted(profile.iterdir()):
         name = path.name
         if name.startswith("."):
@@ -222,8 +202,6 @@ def dot(command, profiles, dry_run=False, home="~"):
             printer.error("Error: There were conflicts. Exiting without changing dotfiles.")
             raise SystemExit(1)
 
-
-# --- CLI --------------------------------------------------------------------
 
 COMMANDS = {
     "link": link_all,

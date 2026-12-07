@@ -1,11 +1,8 @@
 name: GitHub Actions Version Auto-Update
 
-# Controls when the action will run.
 on:
   schedule:
-  # on schedule
   - cron: 0 0 1 1 *
-  # on demand
   workflow_dispatch:
 
 jobs:

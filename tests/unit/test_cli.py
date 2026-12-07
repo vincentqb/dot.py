@@ -5,11 +5,6 @@ from pathlib import Path
 import pytest
 from conftest import skipna
 
-# Test each of:
-# dot.py --help
-# ./dot.py --help
-# PYTHONPATH=./ python -m dot --help
-
 
 def run_cli(cli, args, *, cwd=None, env=None):
     repository = Path(__file__).resolve().parents[2]
@@ -32,8 +27,6 @@ def test_error_code_cli(cli, root, command, home_folder, dry_run):
     result = run_cli(cli, call, env={"HOME": str(home)})
 
     assert result.returncode == 1
-    # A missing home is reported and the profile is never looked at;
-    # with a home present only the missing profile is reported.
     warned, silent = ("Folder", "Profile") if home_folder == "not_a_home" else ("Profile", "Folder")
     assert warned in result.stderr
     assert silent not in result.stderr

@@ -4,7 +4,7 @@ repos:
   hooks:
   - id: codespell
     additional_dependencies:
-    - tomli  # if one configures using pyproject.toml
+    - tomli
 - repo: https://github.com/pre-commit/pre-commit-hooks
   rev: v6.0.0
   hooks:
@@ -17,8 +17,7 @@ repos:
   hooks:
   - id: mdformat
     additional_dependencies:
-    - mdformat-gfm  # use github flavor markdown
-    # - mdformat-beautysh  # format bash code block with beautysh
+    - mdformat-gfm
     - mdformat-ruff
     - ruff
 - repo: https://github.com/macisamuele/language-formatters-pre-commit-hooks
@@ -26,17 +25,17 @@ repos:
   hooks:
   - id: pretty-format-toml
     additional_dependencies:
-    - toml-sort==0.25.0  # unpinned by the hook; 0.25 changed inline-table spacing, keep local and CI in step
+    - toml-sort==0.25.0
     args: [--autofix]
   - id: pretty-format-yaml
     args: [--autofix]
 - repo: https://github.com/astral-sh/ruff-pre-commit
   rev: v0.15.12
   hooks:
-  - id: ruff-check  # Run linter
+  - id: ruff-check
     types_or: [python, pyi]
     args: [--fix]
-  - id: ruff-format  # Run formatter
+  - id: ruff-format
     types_or: [python, pyi]
 - repo: https://github.com/astral-sh/uv-pre-commit
   rev: 0.11.12

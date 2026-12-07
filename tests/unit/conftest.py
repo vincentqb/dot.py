@@ -1,15 +1,15 @@
 import contextlib
 import os
+import sys
 from pathlib import Path
 from shutil import which
 
 import pytest
 
+sys.path = [p for p in sys.path if not p.endswith("bin")]
+
 
 def is_not_tool(name):
-    """
-    Return False if on PATH and marked as executable.
-    """
     return which(name) is None
 
 
